@@ -271,7 +271,11 @@ func (a *API) listClients(*http.Request) (any, error) {
 		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
-	return map[string]any{"issued": out, "revoked": c.Revoked}, nil
+	revoked := c.Revoked
+	if revoked == nil {
+		revoked = []config.Revoked{} // encode as [] not null; the UI reads .length
+	}
+	return map[string]any{"issued": out, "revoked": revoked}, nil
 }
 
 func (a *API) issueClient(r *http.Request) (any, error) {

@@ -387,6 +387,7 @@ let ISSUED = [];
 function revokeIssued(i) { revoke(ISSUED[i].fingerprint, ISSUED[i].cn); }
 function loadClients() {
     return api('clients').then(d => {
+        d.issued = d.issued || []; d.revoked = d.revoked || [];
         ISSUED = d.issued;
         $('#clientRows').html(d.issued.length ? d.issued.map((c, i) => `<tr class="${c.revoked ? 'revoked' : ''}">
             <td><span class="dim cn">${esc(c.cn)}</span> ${c.revoked ? '<span class="ui tiny red label">revoked</span>' : ''}</td>
