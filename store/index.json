@@ -1,1 +1,33 @@
-[]
+[
+  {
+    "IconPath": "https://raw.githubusercontent.com/burnacid/zoraxy-plugins/main/mtlsgw/icon.png",
+    "PluginIntroSpect": {
+      "id": "com.github.burnacid.mtlsgw",
+      "name": "mTLS Gateway",
+      "author": "burnacid",
+      "author_contact": "https://github.com/burnacid",
+      "description": "Protect proxy rules with client certificates (mutual TLS). Runs a TLS gateway that verifies client certificates and blocks direct access to tagged hosts.",
+      "url": "https://github.com/burnacid/zoraxy-plugins",
+      "type": 0,
+      "version_major": 1,
+      "version_minor": 0,
+      "version_patch": 0,
+      "static_capture_paths": null,
+      "static_capture_ingress": "",
+      "dynamic_capture_sniff": "/sniff",
+      "dynamic_capture_ingress": "/deny",
+      "ui_path": "/ui/",
+      "subscription_path": "",
+      "subscriptions_events": null,
+      "permitted_api_endpoints": null
+    },
+    "DownloadURLs": {
+      "linux_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_linux_amd64",
+      "linux_arm64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_linux_arm64",
+      "linux_arm": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_linux_arm",
+      "windows_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_windows_amd64.exe",
+      "darwin_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_darwin_amd64",
+      "darwin_arm64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_darwin_arm64"
+    }
+  }
+]
