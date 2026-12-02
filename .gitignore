@@ -1,0 +1,11 @@
+# upstream Zoraxy source checkout used for reference (not part of this repo)
+/zoraxy/
+
+# build output and plugin runtime state
+dist/
+/mtlsgw/data/
+/test/runtime/
+
+# local tooling
+node_modules/
+*.exe

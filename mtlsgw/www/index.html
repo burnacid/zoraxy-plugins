@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="zoraxy.csrf.Token" content="{{.csrfToken}}">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="/script/semantic/semantic.min.css">
+    <script src="/script/jquery-3.6.0.min.js"></script>
+    <script src="/script/semantic/semantic.min.js"></script>
+    <link rel="stylesheet" href="/main.css">
+    <title>mTLS Gateway</title>
+    <style>
+        body { background-color: var(--theme_bg_primary); }
+        .mono { font-family: ui-monospace, Consolas, monospace; font-size: .85em; word-break: break-all; }
+        .hint { color: grey; font-size: .9em; }
+        .ui.segment.tabpane { display: none; }
+        .ui.segment.tabpane.active { display: block; }
+        textarea.pem { font-family: ui-monospace, Consolas, monospace; font-size: .8em; }
+        .chips .ui.label { margin-bottom: .25em; }
+        #confirmBox { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 1000; }
+        #confirmBox.show { display: flex; }
+        #confirmBox .ui.segment { max-width: 30rem; width: 90%; }
+        #statusTable td { padding: .5em .8em; }
+
+        /* Revoked certificates: muted text and a red marker. Works in both
+           themes; Semantic's "negative" row is a light pink that becomes
+           unreadable under Zoraxy's dark theme. */
+        .ui.table tbody tr.revoked td:first-child { box-shadow: inset 3px 0 0 #db2828; }
+        .ui.table tbody tr.revoked td .dim { opacity: .5; }
+        .ui.table tbody tr.revoked td .cn { text-decoration: line-through; }
+
+        /* ---- dark theme (Zoraxy sets html body.darkTheme and the --theme vars) ---- */
+        /* neutral buttons (PEM, Edit, Restore, Cancel, ...) */
+        html body.darkTheme .ui.button:not(.primary):not(.red):not(.basic) {
+            background: var(--theme_bg_active);
+            color: var(--text_color);
+            box-shadow: inset 0 0 0 1px var(--divider_color);
+        }
+        html body.darkTheme .ui.button:not(.primary):not(.red):not(.basic):hover {
+            background: var(--table_bg_default);
+        }
+        /* dropdowns (CA picker, trusted CAs multi-select) */
+        html body.darkTheme .ui.selection.dropdown,
+        html body.darkTheme .ui.form select {
+            background: var(--theme_bg_primary) !important;
+            color: var(--text_color) !important;
+            border: 1px solid var(--divider_color) !important;
+        }
+        html body.darkTheme .ui.selection.dropdown .menu {
+            background: var(--theme_bg_primary) !important;
+            border-color: var(--divider_color) !important;
+        }
+        html body.darkTheme .ui.selection.dropdown .menu > .item {
+            color: var(--text_color) !important;
+            border-top-color: var(--divider_color) !important;
+        }
+        html body.darkTheme .ui.selection.dropdown .menu > .item:hover,
+        html body.darkTheme .ui.selection.dropdown .menu > .item.selected {
+            background: var(--theme_bg_active) !important;
+        }
+        html body.darkTheme .ui.selection.dropdown > .text,
+        html body.darkTheme .ui.selection.dropdown > .dropdown.icon { color: var(--text_color) !important; }
+        html body.darkTheme .ui.selection.dropdown > .default.text { color: var(--text_color_secondary) !important; }
+        html body.darkTheme .hint { color: var(--text_color_secondary); }
+        html body.darkTheme #confirmBox .ui.segment {
+            background: var(--theme_bg_primary);
+            color: var(--text_color);
+            border: 1px solid var(--divider_color);
+        }
+    </style>
+</head>
+<body>
+<link rel="stylesheet" href="/darktheme.css">
+<script src="/script/darktheme.js"></script>
+<br>
+<div class="standardContainer">
+<div class="ui container">
+    <h2 class="ui header">
+        mTLS Gateway
+        <div class="sub header">Require client certificates for selected hosts. <span id="ver" class="hint"></span></div>
+    </h2>
+
+    <div id="msg" class="ui message" style="display:none"></div>
+
+    <!-- In-page confirmation: Zoraxy's plugin iframe is sandboxed without
+         "allow-modals", so window.confirm() is silently ignored (returns false). -->
+    <div id="confirmBox" role="dialog" aria-modal="true" aria-labelledby="confirmText">
+        <div class="ui raised segment">
+            <p id="confirmText"></p>
+            <div style="text-align:right">
+                <button class="ui button cancel">Cancel</button>
+                <button class="ui red button ok">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="ui top attached tabular menu" id="tabs">
+        <a class="active item" data-tab="status">Gateway</a>
+        <a class="item" data-tab="cas">Certificate authorities</a>
+        <a class="item" data-tab="clients">Client certificates</a>
+        <a class="item" data-tab="policies">Host policies</a>
+        <a class="item" data-tab="help">Setup</a>
+    </div>
+
+    <!-- ===================== Gateway ===================== -->
+    <div class="ui bottom attached segment tabpane active" data-pane="status">
+        <div class="ui two column stackable grid">
+            <div class="column">
+                <h4 class="ui header">Status</h4>
+                <table class="ui very basic compact table" id="statusTable">
+                    <tr><td>Listener</td><td id="stRunning"></td></tr>
+                    <tr><td>Address</td><td class="mono" id="stListen"></td></tr>
+                    <tr><td>Counts</td><td id="stCounts"></td></tr>
+                    <tr><td>Server certificates</td><td class="chips" id="stCerts"></td></tr>
+                </table>
+            </div>
+            <div class="column">
+                <h4 class="ui header">Settings</h4>
+                <div class="ui form" id="settingsForm">
+                    <div class="field">
+                        <label>Gateway listen address</label>
+                        <input name="listen_addr" placeholder=":8443">
+                        <div class="hint">Expose this port publicly (e.g. Docker <code>-p 8443:8443</code>). Empty disables the gateway.</div>
+                    </div>
+                    <div class="field">
+                        <label>Public port shown to users</label>
+                        <input name="public_port" placeholder="(same as listen port)">
+                        <div class="hint">Only needed when a NAT/port-forward maps a different external port.</div>
+                    </div>
+                    <div class="field">
+                        <label>Upstream (Zoraxy HTTPS listener)</label>
+                        <input name="upstream" placeholder="https://127.0.0.1:443">
+                    </div>
+                    <div class="field">
+                        <div class="ui checkbox"><input type="checkbox" name="upstream_insecure"><label>Skip verifying Zoraxy's certificate (fine for loopback)</label></div>
+                    </div>
+                    <div class="field">
+                        <label>Zoraxy certificate folder</label>
+                        <input name="certs_dir" placeholder="/opt/zoraxy/config/conf/certs">
+                        <div class="hint">The gateway serves the same server certificates as Zoraxy (auto-reloaded).</div>
+                    </div>
+                    <button class="ui primary button" onclick="saveSettings()">Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== CAs ===================== -->
+    <div class="ui bottom attached segment tabpane" data-pane="cas">
+        <p class="hint">Client certificates must be signed by one of these CAs. Generate an internal CA to issue certificates from this page, or import the CA certificate of an existing PKI.</p>
+        <table class="ui celled compact table">
+            <thead><tr><th>Name</th><th>Subject / fingerprint</th><th>Expires</th><th>Used by</th><th></th></tr></thead>
+            <tbody id="caRows"></tbody>
+        </table>
+        <div class="ui two column stackable grid">
+            <div class="column">
+                <h4 class="ui header">Generate internal CA</h4>
+                <div class="ui action fluid input">
+                    <input id="newCAName" placeholder="e.g. Home devices CA">
+                    <button class="ui primary button" onclick="generateCA()">Generate</button>
+                </div>
+            </div>
+            <div class="column">
+                <h4 class="ui header">Import external CA</h4>
+                <div class="ui form">
+                    <div class="field"><input id="impCAName" placeholder="Name (optional)"></div>
+                    <div class="field"><textarea class="pem" id="impCAPem" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+                    <button class="ui button" onclick="importCA()">Import</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== Clients ===================== -->
+    <div class="ui bottom attached segment tabpane" data-pane="clients">
+        <h4 class="ui header">Issue a client certificate</h4>
+        <div class="ui form" id="issueForm">
+            <div class="four fields">
+                <div class="field"><label>CA</label><select class="ui dropdown" name="ca_id" id="issueCA"></select></div>
+                <div class="required field"><label>Common name</label><input name="cn" placeholder="alice-laptop"></div>
+                <div class="field"><label>E-mail (optional)</label><input name="email" placeholder="alice@example.com"></div>
+                <div class="field"><label>OU / group (optional)</label><input name="ou" placeholder="admins"></div>
+            </div>
+            <div class="three fields">
+                <div class="field"><label>Valid for (days)</label><input name="days" type="number" value="365" min="1" max="3650"></div>
+                <div class="required field"><label>.p12 password</label><input name="password" type="password" autocomplete="new-password"></div>
+                <div class="field"><label>&nbsp;</label><div class="ui checkbox"><input type="checkbox" name="legacy"><label>Legacy .p12 encryption (older macOS / Android)</label></div></div>
+            </div>
+            <button class="ui primary button" onclick="issueClient()">Issue &amp; download .p12</button>
+            <span class="hint">The private key is only in the downloaded file; it is not stored by the plugin.</span>
+            <div class="ui info message" id="lastP12" style="display:none">
+                Download didn't start? <a href="#" onclick="saveLastP12(); return false;">Save <span class="name"></span> again</a>
+                (kept until you leave this page).
+            </div>
+        </div>
+
+        <h4 class="ui header">Issued certificates</h4>
+        <table class="ui celled compact table">
+            <thead><tr><th>Common name</th><th>E-mail / OU</th><th>CA</th><th>Expires</th><th>Fingerprint (SHA-256)</th><th></th></tr></thead>
+            <tbody id="clientRows"></tbody>
+        </table>
+
+        <h4 class="ui header">Revocation list</h4>
+        <p class="hint">Revoke any certificate (also from an external CA) by its SHA-256 fingerprint. Takes effect immediately.</p>
+        <div class="ui form">
+            <div class="fields">
+                <div class="ten wide field"><input id="revFP" class="mono" placeholder="sha256 fingerprint, hex (colons allowed)"></div>
+                <div class="four wide field"><input id="revNote" placeholder="note"></div>
+                <div class="two wide field"><button class="ui red button" onclick="revoke($('#revFP').val(), $('#revNote').val())">Revoke</button></div>
+            </div>
+        </div>
+        <table class="ui celled compact table">
+            <thead><tr><th>Fingerprint</th><th>Note</th><th>Revoked at</th><th></th></tr></thead>
+            <tbody id="revRows"></tbody>
+        </table>
+    </div>
+
+    <!-- ===================== Policies ===================== -->
+    <div class="ui bottom attached segment tabpane" data-pane="policies">
+        <p class="hint">A policy decides which certificates may open a host through the gateway. Hosts tagged with this plugin in Zoraxy <b>without</b> a policy are blocked (fail closed).</p>
+        <table class="ui celled compact table">
+            <thead><tr><th>Host</th><th>Trusted CAs</th><th>Allowed CN</th><th>Allowed e-mail</th><th>Allowed OU</th><th></th></tr></thead>
+            <tbody id="polRows"></tbody>
+        </table>
+        <h4 class="ui header" id="polFormTitle">Add policy</h4>
+        <div class="ui form" id="polForm">
+            <input type="hidden" name="original_host">
+            <div class="two fields">
+                <div class="required field"><label>Host</label><input name="host" placeholder="app.example.com or *.example.com"></div>
+                <div class="required field"><label>Trusted CAs</label><select multiple class="ui dropdown" name="ca_ids" id="polCAs"></select></div>
+            </div>
+            <div class="three fields">
+                <div class="field"><label>Allowed common names</label><input name="allow_cn" placeholder="comma separated, * allowed"></div>
+                <div class="field"><label>Allowed e-mails</label><input name="allow_email" placeholder="*@example.com"></div>
+                <div class="field"><label>Allowed OUs</label><input name="allow_ou" placeholder="admins"></div>
+            </div>
+            <div class="field"><label>Note</label><input name="note"></div>
+            <button class="ui primary button" onclick="savePolicy()">Save policy</button>
+            <button class="ui button" onclick="resetPolicyForm()">Clear</button>
+        </div>
+    </div>
+
+    <!-- ===================== Help ===================== -->
+    <div class="ui bottom attached segment tabpane" data-pane="help">
+        <ol class="ui list">
+            <li>Expose the gateway port (default <code>8443</code>) on the Zoraxy host / container.</li>
+            <li>Create or import a CA, then add a <b>host policy</b> for every host to protect.</li>
+            <li>In Zoraxy: <i>Plugins</i> → add this plugin to a tag (e.g. <code>mtls</code>), then add that tag to the HTTP proxy rules to protect. Direct requests to those rules (on Zoraxy's normal port) are now blocked.</li>
+            <li>Issue a client certificate, import the <code>.p12</code> into the browser / OS, and open <code>https://&lt;host&gt;:8443/</code>.</li>
+            <li><b>Hardening:</b> if this plugin stops, Zoraxy treats it as "not interested" and direct traffic would pass. For mTLS-only hosts add an access rule whitelist that only allows <code>127.0.0.1</code> (the gateway) and do not list 127.0.0.1 as a trusted proxy.</li>
+            <li>Need 2FA instead/as well? Use Zoraxy's built-in <b>ZorxAuth</b> SSO (TOTP + passkeys) as the host's authentication method; it works together with this gateway.</li>
+        </ol>
+        <p class="hint">Upstream applications receive <code>X-Mtls-Subject</code>, <code>X-Mtls-Email</code> and <code>X-Mtls-Fp</code> headers identifying the client certificate.</p>
+    </div>
+</div>
+</div>
+
+<script>
+const csrf = $('meta[name="zoraxy.csrf.Token"]').attr('content');
+let CAS = [];
+
+function api(path, body) {
+    const opt = body === undefined ? {} : {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+        body: JSON.stringify(body)
+    };
+    return fetch('./api/' + path, opt).then(async r => {
+        let data; try { data = await r.json(); } catch (e) { data = {error: 'HTTP ' + r.status}; }
+        if (!r.ok || (data && data.error)) throw new Error(data.error || ('HTTP ' + r.status));
+        return data;
+    });
+}
+function msg(text, ok) {
+    $('#msg').removeClass('positive negative').addClass(ok ? 'positive' : 'negative').text(text).show();
+    clearTimeout(window._mt); window._mt = setTimeout(() => $('#msg').fadeOut(), ok ? 3000 : 8000);
+}
+const fail = e => msg(e.message, false);
+
+// Zoraxy shows plugin pages in <iframe sandbox="allow-scripts allow-same-origin">
+// without "allow-downloads", so browsers block downloads started inside the
+// frame. The frame is same-origin with the Zoraxy admin page, so the download
+// is started from the (unsandboxed) top-level document instead.
+function saveFile(name, type, data) {
+    let w = window;
+    try { if (window.top !== window && window.top.document.body) w = window.top; } catch (e) { /* cross-origin: use own window */ }
+    const url = w.URL.createObjectURL(new w.Blob([data], {type}));
+    const a = w.document.createElement('a');
+    a.href = url; a.download = name; a.style.display = 'none';
+    w.document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => w.URL.revokeObjectURL(url), 60000);
+}
+// ask(text, okLabel) -> Promise<boolean>, replacement for window.confirm()
+function ask(text, okLabel) {
+    return new Promise(resolve => {
+        const box = $('#confirmBox');
+        box.find('#confirmText').text(text);
+        box.find('.ok').text(okLabel || 'Confirm');
+        const done = v => {
+            box.removeClass('show').off('.ask');
+            $(document).off('keydown.ask');
+            resolve(v);
+        };
+        box.on('click.ask', '.ok', () => done(true))
+           .on('click.ask', '.cancel', () => done(false))
+           .on('click.ask', e => { if (e.target === box[0]) done(false); });
+        $(document).on('keydown.ask', e => { if (e.key === 'Escape') done(false); });
+        box.addClass('show');
+        box.find('.cancel').trigger('focus');
+    });
+}
+let LAST_P12 = null;
+function saveLastP12() { if (LAST_P12) saveFile(LAST_P12.name, 'application/x-pkcs12', LAST_P12.data); }
+function downloadCA(id) {
+    const ca = CAS.find(c => c.id === id) || {name: 'ca'};
+    fetch('./api/ca/download?id=' + encodeURIComponent(id))
+        .then(r => { if (!r.ok) throw new Error('download failed: HTTP ' + r.status); return r.text(); })
+        .then(pem => saveFile(ca.name.replace(/[^A-Za-z0-9._-]+/g, '_') + '-ca.pem', 'application/x-pem-file', pem))
+        .catch(fail);
+}
+const esc = s => $('<div>').text(s == null ? '' : String(s)).html();
+const date = s => s ? new Date(s).toLocaleDateString() : '';
+const list = s => (s || '').split(',').map(x => x.trim()).filter(x => x);
+const chips = a => (a || []).map(x => '<span class="ui tiny label">' + esc(x) + '</span>').join(' ');
+function formVals(sel) {
+    const o = {};
+    $(sel).find('input,select').each(function () {
+        if (!this.name) return;
+        o[this.name] = this.type === 'checkbox' ? this.checked : $(this).val();
+    });
+    return o;
+}
+
+$('#tabs .item').on('click', function () {
+    $('#tabs .item').removeClass('active'); $(this).addClass('active');
+    $('.tabpane').removeClass('active'); $('.tabpane[data-pane="' + $(this).data('tab') + '"]').addClass('active');
+});
+
+/* ---------- status ---------- */
+function loadStatus() {
+    return api('status').then(s => {
+        $('#ver').text('v' + s.version);
+        $('#stRunning').html(s.running ? '<span class="ui green label">running</span>'
+            : '<span class="ui red label">stopped</span> ' + esc(s.error));
+        $('#stListen').text(s.listen || '-');
+        $('#stCounts').text(`${s.counts.cas} CA, ${s.counts.policies} policies, ${s.counts.issued} issued, ${s.counts.revoked} revoked`);
+        $('#stCerts').html(s.server_certs && s.server_certs.length ? chips(s.server_certs)
+            : '<span class="hint">none found, a self-signed fallback is used</span>');
+        const f = $('#settingsForm');
+        ['listen_addr', 'upstream', 'certs_dir', 'public_port'].forEach(k => f.find(`[name=${k}]`).val(s[k]));
+        f.find('[name=upstream_insecure]').prop('checked', s.upstream_insecure);
+    }).catch(fail);
+}
+function saveSettings() {
+    api('settings', formVals('#settingsForm')).then(() => { msg('Settings saved', true); loadStatus(); }).catch(fail);
+}
+
+/* ---------- CAs ---------- */
+function loadCAs() {
+    return api('cas').then(cas => {
+        CAS = cas;
+        $('#caRows').html(cas.length ? cas.map(c => `<tr>
+            <td>${esc(c.name)} ${c.can_issue ? '<span class="ui tiny teal label">internal</span>' : '<span class="ui tiny label">imported</span>'}</td>
+            <td><div>${esc(c.subject)}</div><div class="mono hint">${esc(c.fingerprint)}</div></td>
+            <td>${date(c.not_after)}</td><td>${chips(c.used_by)}</td>
+            <td class="collapsing"><button class="ui tiny button" onclick="downloadCA('${esc(c.id)}')">PEM</button>
+                <button class="ui tiny red basic button" onclick="deleteCA('${esc(c.id)}')">Delete</button></td></tr>`).join('')
+            : '<tr><td colspan="5" class="hint">No CA yet.</td></tr>');
+        $('#issueCA').html(cas.filter(c => c.can_issue).map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join(''));
+        $('#polCAs').html(cas.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join(''));
+    }).catch(fail);
+}
+function generateCA() {
+    api('ca/generate', {name: $('#newCAName').val()}).then(() => { $('#newCAName').val(''); msg('CA generated', true); refresh(); }).catch(fail);
+}
+function importCA() {
+    api('ca/import', {name: $('#impCAName').val(), pem: $('#impCAPem').val()})
+        .then(() => { $('#impCAName,#impCAPem').val(''); msg('CA imported', true); refresh(); }).catch(fail);
+}
+function deleteCA(id) {
+    ask('Delete this CA? Certificates signed by it will stop working.', 'Delete CA').then(yes => yes &&
+    api('ca/delete', {id}).then(() => { msg('CA deleted', true); refresh(); }).catch(fail));
+}
+
+/* ---------- clients ---------- */
+let ISSUED = [];
+function revokeIssued(i) { revoke(ISSUED[i].fingerprint, ISSUED[i].cn); }
+function loadClients() {
+    return api('clients').then(d => {
+        ISSUED = d.issued;
+        $('#clientRows').html(d.issued.length ? d.issued.map((c, i) => `<tr class="${c.revoked ? 'revoked' : ''}">
+            <td><span class="dim cn">${esc(c.cn)}</span> ${c.revoked ? '<span class="ui tiny red label">revoked</span>' : ''}</td>
+            <td><span class="dim">${esc(c.email)} ${c.ou ? '<span class="ui tiny label">' + esc(c.ou) + '</span>' : ''}</span></td>
+            <td><span class="dim">${esc(c.ca_name)}</span></td><td><span class="dim">${date(c.not_after)}</span></td><td class="mono"><span class="dim">${esc(c.fingerprint)}</span></td>
+            <td class="collapsing">${c.revoked
+                ? `<button class="ui tiny button" onclick="unrevoke('${c.fingerprint}')">Restore</button>`
+                : `<button class="ui tiny red basic button" onclick="revokeIssued(${i})">Revoke</button>`}</td></tr>`).join('')
+            : '<tr><td colspan="6" class="hint">No certificates issued yet.</td></tr>');
+        $('#revRows').html(d.revoked.length ? d.revoked.map(r => `<tr><td class="mono">${esc(r.fingerprint)}</td><td>${esc(r.note)}</td>
+            <td>${new Date(r.at).toLocaleString()}</td>
+            <td class="collapsing"><button class="ui tiny button" onclick="unrevoke('${esc(r.fingerprint)}')">Remove</button></td></tr>`).join('')
+            : '<tr><td colspan="4" class="hint">Nothing revoked.</td></tr>');
+    }).catch(fail);
+}
+function issueClient() {
+    const v = formVals('#issueForm');
+    v.days = parseInt(v.days || '365', 10);
+    api('client/issue', v).then(d => {
+        const bin = Uint8Array.from(atob(d.p12), c => c.charCodeAt(0));
+        LAST_P12 = {name: d.filename, data: bin};
+        saveFile(d.filename, 'application/x-pkcs12', bin);
+        $('#issueForm [name=password]').val('');
+        $('#lastP12').show().find('.name').text(d.filename);
+        msg('Certificate issued for ' + d.issued.cn + ', download started', true);
+        refresh();
+    }).catch(fail);
+}
+function revoke(fp, note) {
+    if (!fp) return;
+    ask('Revoke this certificate? It stops working immediately.', 'Revoke').then(yes => yes &&
+    api('revoke', {fingerprint: fp, note: note || ''}).then(() => { $('#revFP,#revNote').val(''); msg('Revoked', true); refresh(); }).catch(fail));
+}
+function unrevoke(fp) {
+    api('unrevoke', {fingerprint: fp}).then(() => { msg('Revocation removed', true); refresh(); }).catch(fail);
+}
+
+/* ---------- policies ---------- */
+let POLS = [];
+function loadPolicies() {
+    return api('policies').then(ps => {
+        POLS = ps;
+        const caName = id => (CAS.find(c => c.id === id) || {name: '(missing CA)'}).name;
+        $('#polRows').html(ps.length ? ps.map((p, i) => `<tr>
+            <td class="mono">${esc(p.host)}${p.note ? '<div class="hint">' + esc(p.note) + '</div>' : ''}</td>
+            <td>${chips((p.ca_ids || []).map(caName))}</td>
+            <td>${chips(p.allow_cn) || '<span class="hint">any</span>'}</td>
+            <td>${chips(p.allow_email) || '<span class="hint">any</span>'}</td>
+            <td>${chips(p.allow_ou) || '<span class="hint">any</span>'}</td>
+            <td class="collapsing"><button class="ui tiny button" onclick="editPolicy(${i})">Edit</button>
+                <button class="ui tiny red basic button" onclick="deletePolicy(${i})">Delete</button></td></tr>`).join('')
+            : '<tr><td colspan="6" class="hint">No policies yet.</td></tr>');
+    }).catch(fail);
+}
+function savePolicy() {
+    const v = formVals('#polForm');
+    api('policy/save', {
+        original_host: v.original_host,
+        policy: {host: v.host, ca_ids: $('#polCAs').val() || [], allow_cn: list(v.allow_cn),
+                 allow_email: list(v.allow_email), allow_ou: list(v.allow_ou), note: v.note}
+    }).then(() => { msg('Policy saved', true); resetPolicyForm(); refresh(); }).catch(fail);
+}
+function editPolicy(i) {
+    const p = POLS[i], f = $('#polForm');
+    f.find('[name=original_host]').val(p.host); f.find('[name=host]').val(p.host);
+    $('#polCAs').dropdown('set exactly', p.ca_ids || []);
+    f.find('[name=allow_cn]').val((p.allow_cn || []).join(', '));
+    f.find('[name=allow_email]').val((p.allow_email || []).join(', '));
+    f.find('[name=allow_ou]').val((p.allow_ou || []).join(', '));
+    f.find('[name=note]').val(p.note || '');
+    $('#polFormTitle').text('Edit policy for ' + p.host);
+}
+function resetPolicyForm() {
+    $('#polForm').find('input').val(''); $('#polCAs').dropdown('clear'); $('#polFormTitle').text('Add policy');
+}
+function deletePolicy(i) {
+    const h = POLS[i].host;
+    ask('Delete the policy for ' + h + '? If the host is still tagged it will be blocked.', 'Delete policy').then(yes => yes &&
+    api('policy/delete', {host: h}).then(() => { msg('Policy deleted', true); refresh(); }).catch(fail));
+}
+
+function refresh() {
+    return Promise.all([loadStatus(), loadCAs().then(loadPolicies), loadClients()])
+        .then(() => { $('.ui.dropdown').dropdown(); $('.ui.checkbox').checkbox(); });
+}
+refresh();
+</script>
+</body>
+</html>

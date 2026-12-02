@@ -1,0 +1,39 @@
+# End-to-end test stack for the mtlsgw plugin. Use ./run.sh, which builds the
+# plugin, starts this stack and runs e2e.sh inside the tester container.
+name: mtlsgw-test
+
+services:
+  # Generates the server certs Zoraxy (and the gateway) serve, plus an
+  # "external" PKI used to test CA import. Runs once before Zoraxy starts.
+  certgen:
+    image: alpine:3.20
+    volumes:
+      - ./:/work
+    command: sh -c "apk add --no-cache openssl >/dev/null && sh /work/gen-certs.sh"
+
+  zoraxy:
+    image: zoraxydocker/zoraxy:v3.3.5
+    depends_on:
+      certgen:
+        condition: service_completed_successfully
+    environment:
+      NOAUTH: "true"     # test only: admin API without login
+      MDNS: "false"
+      FASTGEOIP: "false"
+    ports:
+      - "127.0.0.1:28000:8000"   # admin UI  -> http://localhost:28000
+      - "127.0.0.1:28443:443"    # Zoraxy HTTPS
+      - "127.0.0.1:28444:8443"   # mTLS gateway (plugin)
+    volumes:
+      - ./runtime/config/:/opt/zoraxy/config/
+      - ./runtime/plugin/:/opt/zoraxy/plugin/
+
+  whoami:
+    image: traefik/whoami:v1.10
+
+  tester:
+    image: alpine:3.20
+    depends_on: [zoraxy]
+    volumes:
+      - ./:/work
+    command: sh -c "apk add --no-cache bash curl openssl jq >/dev/null && sleep infinity"

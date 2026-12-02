@@ -1,0 +1,110 @@
+# Release a plugin and publish it to this repo's Zoraxy plugin store index.
+#
+# Tag format: <plugin-folder>-v<major>.<minor>.<patch>, e.g. mtlsgw-v1.0.1
+# The version must match the version_* fields the binary reports with
+# -introspect (VersionMajor/Minor/Patch in the plugin's main.go).
+#
+# Result:
+#   - GitHub release with binaries for every platform Zoraxy runs on
+#   - store/index.json on main updated (Zoraxy's store offers the new version
+#     as an install or as an update)
+name: release
+
+on:
+  push:
+    tags: ["*-v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-index
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PLUGIN="${TAG%-v*}"
+          VERSION="${TAG##*-v}"
+          if [ ! -f "$PLUGIN/go.mod" ]; then
+            echo "::error::tag $TAG does not match a plugin folder ($PLUGIN/go.mod missing)"; exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "PLUGIN=$PLUGIN" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ env.PLUGIN }}/go.mod
+          cache-dependency-path: ${{ env.PLUGIN }}/go.sum
+
+      - name: Test
+        working-directory: ${{ env.PLUGIN }}
+        run: go vet ./... && go test ./internal/...
+
+      - name: Build all platforms
+        working-directory: ${{ env.PLUGIN }}
+        run: |
+          mkdir -p ../release
+          # keys must match Zoraxy's runtime.GOOS + "_" + runtime.GOARCH
+          for target in linux/amd64 linux/arm64 linux/arm windows/amd64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"; arch="${target#*/}"
+            out="../release/${PLUGIN}_${os}_${arch}"
+            [ "$os" = windows ] && out="$out.exe"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch GOARM=6 \
+              go build -trimpath -ldflags "-s -w" -o "$out" .
+          done
+          cp icon.png "../release/${PLUGIN}_icon.png"
+          ls -la ../release
+
+      - name: Check version
+        run: |
+          ./release/${PLUGIN}_linux_amd64 -introspect > introspect.json
+          got=$(jq -r '"\(.version_major).\(.version_minor).\(.version_patch)"' introspect.json)
+          if [ "$got" != "$VERSION" ]; then
+            echo "::error::tag says $VERSION but the binary reports $got (update the version in $PLUGIN/main.go)"; exit 1
+          fi
+          (cd release && sha256sum * > SHA256SUMS)
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" release/* \
+            --title "$(jq -r .name introspect.json) $VERSION" \
+            --generate-notes
+
+      - name: Update store index on main
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          icon="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/${PLUGIN}/icon.png"
+          entry=$(jq -n --slurpfile spec introspect.json --arg base "$base" --arg p "$PLUGIN" --arg icon "$icon" '{
+            IconPath: $icon,
+            PluginIntroSpect: $spec[0],
+            DownloadURLs: {
+              linux_amd64:   "\($base)/\($p)_linux_amd64",
+              linux_arm64:   "\($base)/\($p)_linux_arm64",
+              linux_arm:     "\($base)/\($p)_linux_arm",
+              windows_amd64: "\($base)/\($p)_windows_amd64.exe",
+              darwin_amd64:  "\($base)/\($p)_darwin_amd64",
+              darwin_arm64:  "\($base)/\($p)_darwin_arm64"
+            }
+          }')
+          git fetch origin main
+          git checkout -B main origin/main
+          [ -f store/index.json ] || echo '[]' > store/index.json
+          jq --argjson e "$entry" \
+            '[.[] | select(.PluginIntroSpect.id != $e.PluginIntroSpect.id)] + [$e] | sort_by(.PluginIntroSpect.name)' \
+            store/index.json > store/index.json.new
+          mv store/index.json.new store/index.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add store/index.json
+          git commit -m "store: ${PLUGIN} ${VERSION}" || { echo "index unchanged"; exit 0; }
+          git push origin main

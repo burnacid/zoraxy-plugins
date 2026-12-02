@@ -1,0 +1,30 @@
+# Unit tests plus the Docker end-to-end tests against the real Zoraxy image.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["store/**", "**.md"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mtlsgw/go.mod
+          cache-dependency-path: mtlsgw/go.sum
+
+      - name: Unit tests
+        working-directory: mtlsgw
+        run: go vet ./... && go test ./internal/...
+
+      - name: End-to-end tests (zoraxydocker/zoraxy)
+        run: bash test/run.sh --down
+
+      - name: Zoraxy logs on failure
+        if: failure()
+        run: docker compose -f test/docker-compose.yml logs zoraxy | tail -200
