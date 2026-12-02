@@ -11,7 +11,7 @@
       "type": 0,
       "version_major": 1,
       "version_minor": 0,
-      "version_patch": 0,
+      "version_patch": 1,
       "static_capture_paths": null,
       "static_capture_ingress": "",
       "dynamic_capture_sniff": "/sniff",
@@ -22,12 +22,12 @@
       "permitted_api_endpoints": null
     },
     "DownloadURLs": {
-      "linux_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_linux_amd64",
-      "linux_arm64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_linux_arm64",
-      "linux_arm": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_linux_arm",
-      "windows_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_windows_amd64.exe",
-      "darwin_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_darwin_amd64",
-      "darwin_arm64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.0/mtlsgw_darwin_arm64"
+      "linux_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.1/mtlsgw_linux_amd64",
+      "linux_arm64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.1/mtlsgw_linux_arm64",
+      "linux_arm": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.1/mtlsgw_linux_arm",
+      "windows_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.1/mtlsgw_windows_amd64.exe",
+      "darwin_amd64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.1/mtlsgw_darwin_amd64",
+      "darwin_arm64": "https://github.com/burnacid/zoraxy-plugins/releases/download/mtlsgw-v1.0.1/mtlsgw_darwin_arm64"
     }
   }
 ]
