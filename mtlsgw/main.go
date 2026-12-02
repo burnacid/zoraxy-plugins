@@ -37,7 +37,7 @@ const (
 	CapturePath  = "/deny"
 	VersionMajor = 1
 	VersionMinor = 0
-	VersionPatch = 0
+	VersionPatch = 1
 )
 
 //go:embed www/*
