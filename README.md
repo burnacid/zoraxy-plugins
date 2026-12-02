@@ -43,6 +43,8 @@ bash test/run.sh            # end-to-end tests against zoraxydocker/zoraxy (Dock
    - builds every platform and creates the GitHub release;
    - updates `store/index.json` on `main`.
 
+   GitHub's raw-file CDN caches the index for up to 5 minutes, so Zoraxy may only see a new version a few minutes after the release finishes. "Resync" in the App Store picks it up after that.
+
 ## License
 
 [AGPL-3.0](LICENSE), the same license as Zoraxy, which the vendored plugin SDK comes from.
