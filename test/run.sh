@@ -13,7 +13,7 @@ if [ "${1:-}" = "--clean" ]; then
   exit 0
 fi
 
-(cd ../mtlsgw && GOOS=linux GOARCH=amd64 ./build.sh)
+(cd ../mtlsgw && GOOS=linux GOARCH=amd64 sh ./build.sh)
 
 mkdir -p runtime/plugin/mtlsgw
 # keep the plugin's data/ folder between runs, replace the binary
